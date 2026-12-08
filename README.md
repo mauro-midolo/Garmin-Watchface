@@ -14,7 +14,7 @@ Watchface Connect IQ per **Garmin Fenix 6 Pro** con layout **"Croce"**: quattro 
 | Orario | Ora corrente in formato 24h o 12h (segue l'impostazione dell'orologio) |
 | Barra dei secondi | Sotto l'orario: barra arancio con pallino in punta che avanza nel minuto; in risparmio energetico diventa una linea blu fissa |
 | Data | Giorno della settimana abbreviato + `GG/MM` (es. `DOM 06/12`) |
-| Fase lunare 🌙 | Glifo vettoriale della fase corrente (calcolo astronomico, aggiornato una volta al giorno) |
+| Fase lunare 🌙 | Glifo vettoriale della fase corrente (calcolo astronomico, aggiornato una volta al giorno; orientato secondo l'emisfero) |
 | Telefono connesso 📱 | Icona accanto alla luna, mostrata **solo** quando il telefono è connesso (altrimenti la luna resta centrata) |
 
 ### Archi di progresso (quadranti)
@@ -22,9 +22,9 @@ Watchface Connect IQ per **Garmin Fenix 6 Pro** con layout **"Croce"**: quattro 
 | Quadrante | Arco | Valore |
 |-----------|------|--------|
 | Alto-sinistra | Batteria 🔋 (verde, giallo ≤ 40%, rosso ≤ 20%) | Percentuale + giorni di autonomia stimati (`78% 9g`) |
-| Alto-destra | Passi 👣 rispetto all'obiettivo giornaliero (azzurro) | Passi di oggi (`8.432`) |
-| Basso-destra | Piani saliti 🪜 rispetto all'obiettivo (viola) | `saliti/obiettivo` |
-| Basso-sinistra | Minuti di attività intensa ⚡ della settimana (arancio) | `minuti/obiettivo` |
+| Alto-destra | Passi 👣 rispetto all'obiettivo giornaliero (azzurro) | Passi di oggi (`8.432`), in verde all'obiettivo |
+| Basso-destra | Piani saliti 🪜 rispetto all'obiettivo (viola) | `saliti/obiettivo`, in verde all'obiettivo |
+| Basso-sinistra | Minuti di attività intensa ⚡ della settimana (arancio) | `minuti/obiettivo` (i minuti vigorosi contano doppio), in verde all'obiettivo |
 
 ### Varchi cardinali
 
@@ -63,11 +63,12 @@ Tutti i colori appartengono alla palette a 64 colori del display MIP.
 ## Note sull'utilizzo
 
 - **Alba/tramonto**: la posizione usata per il calcolo è ricavata dai dati meteo (località di osservazione), quindi richiede la sincronizzazione con Garmin Connect. Alla prima installazione potrebbe apparire `--:--` finché i dati meteo non sono disponibili; la posizione viene poi salvata e riutilizzata automaticamente. Il campo "alba" mostra la prossima alba (di domani se quella di oggi è già passata).
-- **Fase lunare**: calcolata astronomicamente dalla sola data, senza sensori, GPS o rete; il glifo viene aggiornato una volta al giorno.
-- **Meteo**: i dati meteo richiedono che l'orologio sia sincronizzato con Garmin Connect tramite Bluetooth. Temperatura e unità di misura seguono le impostazioni dell'orologio (°C / °F).
+- **Fase lunare**: calcolata astronomicamente dalla sola data, senza sensori, GPS o rete; il glifo viene aggiornato una volta al giorno. Nell'emisfero sud (ricavato dalla posizione usata per alba/tramonto) il lato illuminato è invertito.
+- **Meteo**: i dati meteo richiedono che l'orologio sia sincronizzato con Garmin Connect tramite Bluetooth. Temperatura e unità di misura seguono le impostazioni dell'orologio (°C / °F); se la riga `attuale · min°/max°` è troppo larga per il varco, viene mostrata in forma corta `attuale min/max`.
 - **Frequenza cardiaca**: visualizza la frequenza cardiaca in tempo reale durante un'attività; a riposo mostra l'ultimo campione disponibile.
+- **Minuti di attività intensa**: totale della settimana calcolato come in Garmin Connect (i minuti vigorosi contano doppio); si azzera all'inizio della settimana.
 - **Piani saliti**: rilevati tramite l'altimetro barometrico del Fenix 6 Pro; il contatore si azzera ogni mezzanotte.
 - **Altitudine**: ricavata dall'altimetro barometrico; mostrata in metri o piedi secondo le impostazioni dell'orologio.
-- **Batteria**: oltre alla percentuale residua, viene mostrata anche la stima dell'autonomia rimanente in giorni.
-- **Minuti intensi**: totale settimanale dei minuti di attività intensa rispetto all'obiettivo impostato in Garmin Connect (di default 150).
+- **Batteria**: oltre alla percentuale residua, viene mostrata anche la stima dell'autonomia rimanente in giorni (`g`), quando è disponibile.
 - **Secondi**: numero e barra sono mostrati solo quando l'orologio è attivo; in modalità risparmio energetico restano solo l'orario e la linea blu, per non visualizzare un valore non aggiornato.
+- **Consumo**: il disegno è ottimizzato per il budget energetico di una watchface. Le letture di sistema (impostazioni, meteo, attività, batteria, orario) vengono fatte **una sola volta per frame**; posizione GPS/meteo, alba/tramonto, fase lunare e stringa della data sono ricalcolati **una volta al giorno**; le coordinate delle icone vettoriali e degli estremi degli archi sono precalcolate all'avvio, così in `onUpdate` resta solo il calcolo della punta di ciascun arco di progresso.
