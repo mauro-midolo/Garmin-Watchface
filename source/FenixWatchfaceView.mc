@@ -60,6 +60,17 @@ class FenixWatchfaceView extends Ui.WatchFace {
     const ARC_SPAN  = 50;
     const ARC_PEN   = 6;
 
+    // Griglia dei campi: ogni campo ha l'icona ICON_DY sopra la sua ancora e
+    // il valore VALUE_DY sotto, così tutte le coppie icona/valore hanno la
+    // stessa spaziatura. Le ancore sono speculari sinistra/destra.
+    const ICON_DY  = -9;
+    const VALUE_DY = 8;
+    const TOP_X    = 60;   // quadranti superiori: (±TOP_X, -TOP_Y)
+    const TOP_Y    = 64;
+    const BOT_X    = 58;   // quadranti inferiori: (±BOT_X, +BOT_Y)
+    const BOT_Y    = 57;
+    const SIDE_X   = 98;   // varchi laterali (FC / quota): (±SIDE_X, 0)
+
     // Geometria dello schermo, calcolata una sola volta in onLayout
     hidden var screenW = 0;
     hidden var screenH = 0;
@@ -149,9 +160,9 @@ class FenixWatchfaceView extends Ui.WatchFace {
         drawIntensityQuadrant(dc, cx, cy, am);
 
         // Layer 2: campi nei varchi cardinali
-        drawFieldWeather (dc, cx, cy - 104);   // alto
-        drawFieldHR      (dc, cx + 93, cy);    // destra
-        drawFieldAltitude(dc, cx - 93, cy);    // sinistra
+        drawFieldWeather (dc, cx, cy - 111);   // alto
+        drawFieldHR      (dc, cx + SIDE_X, cy);    // destra
+        drawFieldAltitude(dc, cx - SIDE_X, cy);    // sinistra
         drawFieldSunTimes(dc, cx, cy + 84);    // basso
 
         // Layer 3: centro
@@ -284,8 +295,8 @@ class FenixWatchfaceView extends Ui.WatchFace {
         if (stats != null && (stats has :batteryInDays) && stats.batteryInDays != null) {
             s = s + " " + stats.batteryInDays.format("%.0f") + daysSuffix;
         }
-        drawBatteryIcon(dc, cx - 60, cy - 72, color, battInt);
-        drawValue(dc, cx - 60, cy - 55, s, Gfx.COLOR_WHITE);
+        drawBatteryIcon(dc, cx - TOP_X, cy - TOP_Y + ICON_DY, color, battInt);
+        drawValue(dc, cx - TOP_X, cy - TOP_Y + VALUE_DY, s, Gfx.COLOR_WHITE);
     }
 
     // Alto-destra: passi rispetto all'obiettivo giornaliero.
@@ -297,8 +308,8 @@ class FenixWatchfaceView extends Ui.WatchFace {
             if (am.stepGoal != null) { goal = am.stepGoal; }
         }
         drawGauge(dc, 20, ratio(steps, goal), C_STEPS);
-        drawStepsIcon(dc, cx + 60, cy - 72);
-        drawValue(dc, cx + 60, cy - 55, groupThousands(steps), Gfx.COLOR_WHITE);
+        drawStepsIcon(dc, cx + TOP_X, cy - TOP_Y + ICON_DY);
+        drawValue(dc, cx + TOP_X, cy - TOP_Y + VALUE_DY, groupThousands(steps), Gfx.COLOR_WHITE);
     }
 
     // Basso-destra: piani saliti rispetto all'obiettivo.
@@ -314,9 +325,9 @@ class FenixWatchfaceView extends Ui.WatchFace {
             }
         }
         drawGauge(dc, 110, ratio(floors, goal), C_FLOORS);
-        drawStairsIcon(dc, cx + 56, cy + 47, 12);
+        drawStairsIcon(dc, cx + BOT_X, cy + BOT_Y + ICON_DY, 12);
         var s = (goal > 0) ? Lang.format("$1$/$2$", [floors, goal]) : floors.toString();
-        drawValue(dc, cx + 56, cy + 64, s, Gfx.COLOR_WHITE);
+        drawValue(dc, cx + BOT_X, cy + BOT_Y + VALUE_DY, s, Gfx.COLOR_WHITE);
     }
 
     // Basso-sinistra: minuti di attività intensa della settimana.
@@ -333,9 +344,9 @@ class FenixWatchfaceView extends Ui.WatchFace {
             }
         }
         drawGauge(dc, 200, ratio(mins, goal), C_INTENS);
-        drawBoltIcon(dc, cx - 56, cy + 48);
+        drawBoltIcon(dc, cx - BOT_X, cy + BOT_Y + ICON_DY);
         var s = (goal > 0) ? Lang.format("$1$/$2$", [mins, goal]) : mins.toString();
-        drawValue(dc, cx - 56, cy + 64, s, Gfx.COLOR_WHITE);
+        drawValue(dc, cx - BOT_X, cy + BOT_Y + VALUE_DY, s, Gfx.COLOR_WHITE);
     }
 
     // ----- Helper testo -----
@@ -392,7 +403,7 @@ class FenixWatchfaceView extends Ui.WatchFace {
         if (!isAwake) { return; }
         var seconds = Sys.getClockTime().sec;
         dc.setColor(C_INTENS, Gfx.COLOR_TRANSPARENT);
-        dc.drawText(cx, cy - 62, Gfx.FONT_TINY, seconds.format("%02d"),
+        dc.drawText(cx, cy - TOP_Y + VALUE_DY, Gfx.FONT_TINY, seconds.format("%02d"),
             Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
     }
 
@@ -449,8 +460,8 @@ class FenixWatchfaceView extends Ui.WatchFace {
 
     hidden function drawFieldHR(dc, x, y) {
         var hr = readHeartRate();
-        drawHeartIcon(dc, x, y - 9, 6);
-        drawValue(dc, x, y + 9, (hr != null) ? hr.toString() : "--",
+        drawHeartIcon(dc, x, y + ICON_DY, 6);
+        drawValue(dc, x, y + VALUE_DY, (hr != null) ? hr.toString() : "--",
             Gfx.COLOR_WHITE);
     }
 
@@ -469,8 +480,8 @@ class FenixWatchfaceView extends Ui.WatchFace {
             }
             altStr = alt.toNumber().toString() + unit;
         }
-        drawMountainIcon(dc, x, y - 9, 10);
-        drawValue(dc, x, y + 9, altStr, Gfx.COLOR_WHITE);
+        drawMountainIcon(dc, x, y + ICON_DY, 10);
+        drawValue(dc, x, y + VALUE_DY, altStr, Gfx.COLOR_WHITE);
     }
 
     // Meteo in alto: icona della condizione e, sotto, una sola riga
@@ -479,7 +490,7 @@ class FenixWatchfaceView extends Ui.WatchFace {
         if (!(Toybox has :Weather)) { return; }
         var current = Weather.getCurrentConditions();
         if (current == null) {
-            drawValue(dc, x, y + 18, "--°", Gfx.COLOR_WHITE);
+            drawValue(dc, x, y + 17, "--°", Gfx.COLOR_WHITE);
             return;
         }
 
@@ -491,7 +502,7 @@ class FenixWatchfaceView extends Ui.WatchFace {
         }
 
         WeatherIcons.draw(dc, x, y, 18, current.condition);
-        drawValue(dc, x, y + 18, s, Gfx.COLOR_WHITE);
+        drawValue(dc, x, y + 17, s, Gfx.COLOR_WHITE);
     }
 
     // Alba (prossima) e tramonto in basso, su due righe icona + orario.
@@ -507,12 +518,20 @@ class FenixWatchfaceView extends Ui.WatchFace {
         }
         var setStr = (cachedSunset != null) ? formatLocalHM(cachedSunset) : "--:--";
 
-        drawSunHorizonIcon(dc, x - 16, y - 2, 11, Gfx.COLOR_YELLOW, true);
-        drawSunHorizonIcon(dc, x - 16, y + 14, 11, C_INTENS, false);
+        // Blocco [icona 11px][4px][testo] centrato orizzontalmente su x.
+        var tw = dc.getTextWidthInPixels(riseStr, Gfx.FONT_XTINY);
+        var tw2 = dc.getTextWidthInPixels(setStr, Gfx.FONT_XTINY);
+        if (tw2 > tw) { tw = tw2; }
+        var left = x - (11 + 4 + tw) / 2;
+        var iconX = left + 5;
+        var textX = left + 15;
+
+        drawSunHorizonIcon(dc, iconX, y - 1, 11, Gfx.COLOR_YELLOW, true);
+        drawSunHorizonIcon(dc, iconX, y + 15, 11, C_INTENS, false);
         dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
-        dc.drawText(x - 8, y, Gfx.FONT_XTINY, riseStr,
+        dc.drawText(textX, y, Gfx.FONT_XTINY, riseStr,
             Gfx.TEXT_JUSTIFY_LEFT | Gfx.TEXT_JUSTIFY_VCENTER);
-        dc.drawText(x - 8, y + 16, Gfx.FONT_XTINY, setStr,
+        dc.drawText(textX, y + 16, Gfx.FONT_XTINY, setStr,
             Gfx.TEXT_JUSTIFY_LEFT | Gfx.TEXT_JUSTIFY_VCENTER);
     }
 
@@ -560,9 +579,10 @@ class FenixWatchfaceView extends Ui.WatchFace {
         dc.setColor(C_FLOORS, Gfx.COLOR_TRANSPARENT);
         var step = size / 3;
         var w = size;
-        dc.fillRectangle(cx - w / 2,          cy + step, w,            step - 1);
-        dc.fillRectangle(cx - w / 2 + step,   cy,        w - step,     step - 1);
-        dc.fillRectangle(cx - w / 2 + 2*step, cy - step, w - 2 * step, step - 1);
+        var top = cy - (3 * step) / 2;
+        dc.fillRectangle(cx - w / 2,          top + 2 * step, w,            step - 1);
+        dc.fillRectangle(cx - w / 2 + step,   top + step,     w - step,     step - 1);
+        dc.fillRectangle(cx - w / 2 + 2*step, top,            w - 2 * step, step - 1);
     }
 
     // Batteria orizzontale con riempimento proporzionale alla carica.
