@@ -7,4 +7,12 @@
     <string id="SunriseLabel">ALBA</string>
     <string id="SunsetLabel">TRAM</string>
     <string id="NoData">--:--</string>
+    <string id="DaySun">DOM</string>
+    <string id="DayMon">LUN</string>
+    <string id="DayTue">MAR</string>
+    <string id="DayWed">MER</string>
+    <string id="DayThu">GIO</string>
+    <string id="DayFri">VEN</string>
+    <string id="DaySat">SAB</string>
+    <string id="DaysSuffix">g</string>
 </strings>
