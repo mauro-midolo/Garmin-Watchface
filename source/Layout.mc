@@ -1,51 +1,53 @@
-// Costanti di layout per il display 260x260 del Fenix 6 Pro.
+// Costanti di layout "Croce" per il display 260x260 del Fenix 6 Pro.
 //
-// Tutte le posizioni sono espresse come offset dal centro dello schermo, così
-// la disposizione si legge e si modifica in un punto solo. La geometria
-// derivata (posizioni dei campi, tacche, icone) è calcolata una volta sola in
-// FenixWatchfaceView.onLayout.
+// Quattro archi di progresso (uno per quadrante) lasciano quattro varchi sui
+// punti cardinali. Tutte le posizioni sono offset dal centro dello schermo,
+// così la disposizione si legge e si modifica in un punto solo; la geometria
+// derivata è calcolata una volta sola in FenixWatchfaceView.onLayout.
 module Layout {
 
+    // ----- Anello esterno 24h -----
+    const RING_INSET = 3;    // raggio dell'anello = centro - 3
+    const RING_PEN   = 5;
+
+    // ----- Archi di progresso -----
+    const ARC_INSET = 17;    // raggio degli archi = centro - 17
+    const ARC_PEN   = 6;
+    const ARC_SPAN  = 50;    // ampiezza di ogni arco, in gradi
+    // Inizio di ogni arco in gradi orari (0 = ore 12, senso orario): i varchi
+    // di 40° restano centrati su 0°, 90°, 180°, 270°.
+    const ARC_BATTERY_DEG   = 290;   // alto-sinistra
+    const ARC_STEPS_DEG     = 20;    // alto-destra
+    const ARC_FLOORS_DEG    = 110;   // basso-destra
+    const ARC_INTENSITY_DEG = 200;   // basso-sinistra
+
+    // ----- Campi -----
+    // Ogni campo ha l'icona ICON_DY sopra la sua ancora e il valore VALUE_DY
+    // sotto: stessa spaziatura per tutti. Le ancore sono speculari.
+    const ICON_DY  = -9;
+    const VALUE_DY = 8;
+    const TOP_X    = 60;    // quadranti superiori: (±TOP_X, -TOP_Y)
+    const TOP_Y    = 64;
+    const BOT_X    = 58;    // quadranti inferiori: (±BOT_X, +BOT_Y)
+    const BOT_Y    = 57;
+    const SIDE_X   = 98;    // varchi laterali FC / quota: (±SIDE_X, 0)
+    const WEATHER_DY  = -111;  // icona meteo nel varco superiore
+    const WEATHER_TEXT_DY = 17; // riga "attuale · min/max" sotto l'icona
+    const WEATHER_MAX_W   = 90; // oltre si usa la forma corta
+    const SUN_DY      = 84;    // riga dell'alba; il tramonto è SUN_ROW_H sotto
+    const SUN_ROW_H   = 16;
+    const SUN_ICON    = 11;
+
     // ----- Colonna centrale (offset verticali dal centro) -----
-    const PHONE_DY         = -90;  // icona telefono connesso
-    const PHONE_W          = 14;
-    const PHONE_H          = 24;
-    const SECONDS_DY       = -58;  // secondi, sopra l'orario
-    const TIME_DY          = -12;  // orario
-    const SEPARATOR_DY     = 20;   // linea tra orario e data
-    const SEPARATOR_HALF_W = 40;
-    const DATE_DY          = 35;   // data
-    const MOON_DY          = 62;   // centro del glifo lunare
-    const MOON_R           = 13;   // raggio del glifo lunare
-
-    // ----- Anello esterno e tacche (rientri dal bordo) -----
-    const RING_INSET          = 3;   // raggio dell'anello = centro - 3
-    const RING_PEN            = 5;
-    const TICK_OUTER_INSET    = 6;
-    const TICK_INNER_INSET    = 11;  // tacche normali
-    const TICK_CARDINAL_INSET = 17;  // tacche a 0/6/12/18
-
-    // ----- Campi radiali -----
-    // 10 slot da 30° a partire da 45° (45°, 75°, ..., 315°). Sull'anello 24h
-    // una tacca vale 15°, quindi ogni slot è allineato alla tacca delle ore
-    // 3, 5, 7, ..., 21: i campi stanno all'interno del cerchio delle tacche,
-    // sul loro prolungamento.
-    const FIELD_COUNT      = 10;
-    const FIELD_FIRST_DEG  = 45.0;
-    const FIELD_STEP_DEG   = 30.0;
-    // Raggio massimo di uno slot, in frazione del raggio dello schermo. Gli
-    // slot più vicini al bordo vengono avvicinati al centro quanto basta per
-    // tenere il testo dentro al cerchio delle tacche (vedi buildFieldPositions).
-    const FIELD_RADIUS_MAX = 0.75;
-    // Distanza minima, in pixel, tra il testo dei campi e le tacche.
-    const FIELD_TEXT_MARGIN = 2;
-    // Icona sopra e valore sotto il centro dello slot: uguali per tutti i campi,
-    // così i valori stanno tutti alla stessa distanza dal centro dello slot.
-    const ICON_DY  = -8;
-    const VALUE_DY = 9;
-    // Testo di riferimento per lo spazio riservato al valore di uno slot.
-    const FIELD_REF_TEXT = "00000";
-    // Spostamento massimo verso il centro di un valore più largo dello spazio
-    // disponibile verso il bordo, prima di ripiegare sulla forma abbreviata.
-    const FIELD_SHIFT_MAX = 8;
+    // I secondi stanno sulla riga dei valori dei quadranti superiori.
+    const SECONDS_DY  = -56;
+    const TIME_DY     = -18;
+    const BAR_DY      = 7;     // barra dei secondi / separatore
+    const BAR_HALF_W  = 50;
+    const DATE_DY     = 23;
+    const STATUS_DY   = 43;    // luna e telefono
+    const STATUS_DX   = 12;    // luna a sinistra, telefono a destra
+    const MOON_R      = 7;
+    const PHONE_W     = 9;
+    const PHONE_H     = 15;
 }

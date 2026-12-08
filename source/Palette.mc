@@ -21,4 +21,15 @@ module Palette {
 
     // Valore di un campo con obiettivo raggiunto (passi, piani).
     const GOAL = Gfx.COLOR_GREEN;
+
+    // Archi di progresso: binario grigio e colore di riempimento per quadrante.
+    const ARC_TRACK     = 0x555555;
+    const ARC_BATTERY   = 0x55FF55;
+    const ARC_STEPS     = 0x00AAFF;
+    const ARC_FLOORS    = 0xAA55FF;
+    const ARC_INTENSITY = 0xFFAA00;
+
+    // Secondi (numero e barra) e separatore fisso in low-power.
+    const SECONDS       = 0xFFAA00;
+    const SEPARATOR     = 0x0055AA;
 }

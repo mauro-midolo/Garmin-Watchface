@@ -9,25 +9,12 @@ using Toybox.ActivityMonitor;
 using Toybox.Activity;
 using Toybox.Weather;
 
+// Layout "Croce": anello esterno 24h delle fasi del giorno, quattro archi di
+// progresso (batteria, passi, piani, minuti intensi) separati da quattro varchi
+// sui punti cardinali che ospitano meteo (alto), FC (destra), quota (sinistra)
+// e alba/tramonto (basso). Al centro secondi, ora, data, luna e telefono.
+// Le posizioni stanno in Layout, i colori in Palette.
 class FenixWatchfaceView extends Ui.WatchFace {
-
-    // Assegnazione dei campi agli slot radiali: slot 0 a 45°, poi in senso
-    // orario ogni 30° (vedi Layout). L'ordine di fieldRenderers in onLayout
-    // segue questo enum. I campi con i valori più lunghi (min/max, batteria
-    // con giorni) stanno nei due slot in alto, dove il quadrante è più largo
-    // all'altezza del testo.
-    enum {
-        SLOT_TEMP_RANGE,     //  45°
-        SLOT_WEATHER,        //  75°
-        SLOT_ALTITUDE,       // 105°
-        SLOT_STEPS,          // 135°
-        SLOT_SUNSET,         // 165°
-        SLOT_SUNRISE,        // 195°
-        SLOT_FLOORS,         // 225°
-        SLOT_INTENSITY,      // 255°
-        SLOT_HR,             // 285°
-        SLOT_BATTERY         // 315°
-    }
 
     // Stato di alimentazione: true quando l'orologio è "sveglio" e onUpdate
     // viene chiamato ogni secondo (high-power mode); false in low-power mode,
@@ -37,8 +24,9 @@ class FenixWatchfaceView extends Ui.WatchFace {
     hidden var isAwake = true;
 
     // Dati semi-statici, ricalcolati al più una volta al giorno.
-    hidden var sun;    // alba/tramonto e anello 24h
-    hidden var moon;   // fase lunare
+    hidden var sun;          // alba/tramonto e anello 24h
+    hidden var moonLeft;     // glifo lunare accanto al telefono
+    hidden var moonCenter;   // glifo lunare centrato (telefono non connesso)
 
     // Cache della stringa di data: cambia una volta al giorno.
     hidden var lastDateDay = -1;
@@ -52,27 +40,17 @@ class FenixWatchfaceView extends Ui.WatchFace {
     hidden var centerX = 0;
     hidden var centerY = 0;
     hidden var ringRadius = 0;
+    hidden var arcRadius = 0;
 
-    // Geometria precalcolata in onLayout: posizioni dei campi, tacche orarie e
-    // icone sono costanti, quindi seno/coseno si calcolano una volta sola
-    // invece che a ogni frame.
-    hidden var fieldX = null;         // ascisse dei 10 slot radiali
-    hidden var fieldY = null;         // ordinate dei 10 slot radiali
-    hidden var fieldMaxW = null;      // larghezza massima del valore di ogni slot
-    hidden var ticksThin = null;      // [x1,y1,x2,y2, ...] tacche normali
-    hidden var ticksCardinal = null;  // [x1,y1,x2,y2, ...] tacche cardinali
-    hidden var timeFont = Gfx.FONT_NUMBER_MEDIUM;
-
+    // Geometria precalcolata in onLayout: icone e cappucci fissi degli archi
+    // non richiedono trigonometria a ogni frame.
     hidden var iconHeart = null;
-    hidden var iconShoe = null;
     hidden var iconMountain = null;
-    hidden var iconThermometer = null;
     hidden var iconSunrise = null;
     hidden var iconSunset = null;
     hidden var iconBolt = null;
-
-    // Funzioni di disegno dei campi, una per slot (indice = slot).
-    hidden var fieldRenderers = null;
+    hidden var sunTextX = 0;          // ascissa (sinistra) degli orari alba/tramonto
+    hidden var capCache = null;       // gradi → [x, y] per gli estremi fissi degli archi
 
     // Snapshot dei dati di sistema del frame corrente, letto una volta sola in
     // onUpdate e usato dai singoli campi.
@@ -98,166 +76,54 @@ class FenixWatchfaceView extends Ui.WatchFace {
         sun = new SunData();
     }
 
-    // onLayout: inizializzazione del layout. Eseguito una sola volta: calcola
-    // la geometria dello schermo, precalcola le coordinate costanti (campi
-    // radiali, tacche orarie, icone) e carica le stringhe localizzate.
+    // onLayout: eseguito una sola volta. Calcola la geometria, precalcola le
+    // icone e carica le stringhe localizzate.
     function onLayout(dc) {
         centerX = dc.getWidth() / 2;
         centerY = dc.getHeight() / 2;
         ringRadius = centerX - Layout.RING_INSET;
+        arcRadius  = centerX - Layout.ARC_INSET;
 
-        buildFieldPositions(dc);
-        buildHourTicks();
-        buildIcons();
-        chooseTimeFont(dc);
         loadStrings();
+        buildIcons(dc);
+        buildArcCaps();
 
-        moon = new MoonPhase(centerX, centerY + Layout.MOON_DY, Layout.MOON_R);
-
-        fieldRenderers = [
-            method(:drawFieldTempRange),
-            method(:drawFieldWeather),
-            method(:drawFieldAltitude),
-            method(:drawFieldSteps),
-            method(:drawFieldSunset),
-            method(:drawFieldSunrise),
-            method(:drawFieldFloors),
-            method(:drawFieldIntensity),
-            method(:drawFieldHR),
-            method(:drawFieldBattery)
-        ];
-    }
-
-    // Posizioni dei 10 campi dati (slot da 30° a partire da 45°).
-    //
-    // Ogni slot parte dal raggio massimo e viene avvicinato al centro, un pixel
-    // alla volta, finché icona e valore di riferimento (FIELD_REF_TEXT) stanno
-    // dentro al cerchio delle tacche. Così gli slot in diagonale, dove il testo
-    // arriva più vicino al bordo, non toccano tacche e anello.
-    // Per ogni slot si salva anche la larghezza massima che un valore può avere
-    // senza uscire da quel cerchio (usata da drawFitValue).
-    hidden function buildFieldPositions(dc) {
-        var count = Layout.FIELD_COUNT;
-        fieldX = new [count];
-        fieldY = new [count];
-        fieldMaxW = new [count];
-
-        var halfH = dc.getFontHeight(Gfx.FONT_XTINY) / 2.0;
-        var refHalfW = dc.getTextWidthInPixels(Layout.FIELD_REF_TEXT, Gfx.FONT_XTINY) / 2.0;
-        var iconHalf = 9.0;
-        var limit = (centerX - Layout.TICK_INNER_INSET - Layout.FIELD_TEXT_MARGIN).toFloat();
-        var rMax = centerX * Layout.FIELD_RADIUS_MAX;
-
-        for (var i = 0; i < count; i++) {
-            var rad = (Layout.FIELD_FIRST_DEG + Layout.FIELD_STEP_DEG * i) * Math.PI / 180.0;
-            var sinA = Math.sin(rad);
-            var cosA = Math.cos(rad);
-
-            var r = rMax;
-            while (r > 0.0) {
-                var dx = (r * sinA).abs();
-                var dy = -r * cosA;
-                var valueReach = boxReach(dx, dy + Layout.VALUE_DY, refHalfW, halfH);
-                var iconReach  = boxReach(dx, dy + Layout.ICON_DY, iconHalf, iconHalf);
-                if (valueReach <= limit && iconReach <= limit) { break; }
-                r -= 1.0;
-            }
-
-            // Arrotondamento (non troncamento): slot simmetrici a destra e sinistra.
-            fieldX[i] = (centerX + r * sinA + 0.5).toNumber();
-            fieldY[i] = (centerY - r * cosA + 0.5).toNumber();
-
-            // Larghezza massima del valore: (|dx| + w/2)² + (|dy| + h/2)² <= limit²
-            var vdx = (fieldX[i] - centerX).abs();
-            var vdy = (fieldY[i] + Layout.VALUE_DY - centerY).abs() + halfH;
-            var d = limit * limit - vdy * vdy;
-            var maxHalf = (d > 0.0) ? Math.sqrt(d) - vdx : 0.0;
-            fieldMaxW[i] = (maxHalf > 0.0) ? (2 * maxHalf).toNumber() : 0;
-        }
-    }
-
-    // Distanza dal centro dello schermo del punto più lontano di un box
-    // centrato in (dx, dy) rispetto al centro, con semi-dimensioni hw x hh.
-    hidden function boxReach(dx, dy, hw, hh) {
-        var x = dx.abs() + hw;
-        var y = dy.abs() + hh;
-        return Math.sqrt(x * x + y * y);
-    }
-
-    // Estremi delle 24 tacche orarie, separati per spessore così che in fase di
-    // disegno servano solo due setColor/setPenWidth invece di 24.
-    hidden function buildHourTicks() {
-        ticksThin = new [4 * 20];
-        ticksCardinal = new [4 * 4];
-        var ti = 0;
-        var ci = 0;
-        var outerR = centerX - Layout.TICK_OUTER_INSET;
-        for (var i = 0; i < 24; i++) {
-            var rad = i * 15.0 * Math.PI / 180.0;
-            var sinA = Math.sin(rad);
-            var cosA = Math.cos(rad);
-            var isCardinal = (i % 6 == 0);
-            var innerR = centerX - (isCardinal
-                ? Layout.TICK_CARDINAL_INSET : Layout.TICK_INNER_INSET);
-            var x1 = (centerX + outerR * sinA).toNumber();
-            var y1 = (centerY - outerR * cosA).toNumber();
-            var x2 = (centerX + innerR * sinA).toNumber();
-            var y2 = (centerY - innerR * cosA).toNumber();
-            if (isCardinal) {
-                ticksCardinal[ci]     = x1;
-                ticksCardinal[ci + 1] = y1;
-                ticksCardinal[ci + 2] = x2;
-                ticksCardinal[ci + 3] = y2;
-                ci += 4;
-            } else {
-                ticksThin[ti]     = x1;
-                ticksThin[ti + 1] = y1;
-                ticksThin[ti + 2] = x2;
-                ticksThin[ti + 3] = y2;
-                ti += 4;
-            }
-        }
+        var moonY = centerY + Layout.STATUS_DY;
+        moonLeft   = new MoonPhase(centerX - Layout.STATUS_DX, moonY, Layout.MOON_R);
+        moonCenter = new MoonPhase(centerX, moonY, Layout.MOON_R);
     }
 
     // Geometria delle icone vettoriali, nella loro posizione definitiva.
-    hidden function buildIcons() {
-        iconHeart       = Icons.buildHeart(fieldX[SLOT_HR], iconY(SLOT_HR), 6);
-        iconShoe        = Icons.buildShoe(fieldX[SLOT_STEPS], iconY(SLOT_STEPS), 5);
-        iconMountain    = Icons.buildMountain(fieldX[SLOT_ALTITUDE], iconY(SLOT_ALTITUDE), 12);
-        iconThermometer = Icons.buildThermometer(fieldX[SLOT_TEMP_RANGE], iconY(SLOT_TEMP_RANGE), 12);
-        iconSunrise     = Icons.buildSunHorizon(fieldX[SLOT_SUNRISE], iconY(SLOT_SUNRISE), 15, true);
-        iconSunset      = Icons.buildSunHorizon(fieldX[SLOT_SUNSET], iconY(SLOT_SUNSET), 15, false);
-        iconBolt        = Icons.buildBolt(fieldX[SLOT_INTENSITY], iconY(SLOT_INTENSITY), 7);
+    hidden function buildIcons(dc) {
+        var cx = centerX;
+        var cy = centerY;
+        iconHeart    = Icons.buildHeart(cx + Layout.SIDE_X, cy + Layout.ICON_DY, 6);
+        iconMountain = Icons.buildMountain(cx - Layout.SIDE_X, cy + Layout.ICON_DY, 12);
+        iconBolt     = Icons.buildBolt(cx - Layout.BOT_X,
+            cy + Layout.BOT_Y + Layout.ICON_DY, 8);
+
+        // Blocco alba/tramonto [icona][4px][orario] centrato orizzontalmente,
+        // con la larghezza di un orario di riferimento ("00:00").
+        var tw = dc.getTextWidthInPixels("00:00", Gfx.FONT_XTINY);
+        var left = cx - (Layout.SUN_ICON + 4 + tw) / 2;
+        var iconX = left + Layout.SUN_ICON / 2;
+        sunTextX = left + Layout.SUN_ICON + 4;
+        var sy = cy + Layout.SUN_DY;
+        iconSunrise = Icons.buildSunHorizon(iconX, sy - 1, Layout.SUN_ICON, true);
+        iconSunset  = Icons.buildSunHorizon(iconX, sy + Layout.SUN_ROW_H - 1,
+            Layout.SUN_ICON, false);
     }
 
-    // Orario grande (FONT_NUMBER_HOT) se ci sta tra i campi radiali alla sua
-    // altezza, altrimenti FONT_NUMBER_MEDIUM. Verificato una volta sola con le
-    // metriche reali del font del device.
-    hidden function chooseTimeFont(dc) {
-        var hot = Gfx.FONT_NUMBER_HOT;
-        var timeY = centerY + Layout.TIME_DY;
-        var halfH = dc.getFontHeight(hot) / 2;
-        var valueHalfH = dc.getFontHeight(Gfx.FONT_XTINY) / 2;
-        var refHalfW = dc.getTextWidthInPixels(Layout.FIELD_REF_TEXT, Gfx.FONT_XTINY) / 2;
-
-        // Semi-larghezza disponibile: fino al bordo interno dei campi che si
-        // sovrappongono in verticale all'orario (compreso l'eventuale
-        // spostamento verso il centro dei valori lunghi), con 4 px di margine.
-        var maxHalf = centerX;
-        for (var i = 0; i < Layout.FIELD_COUNT; i++) {
-            var vy = fieldY[i] + Layout.VALUE_DY;
-            var iy = fieldY[i] + Layout.ICON_DY;
-            var overlaps = (vy + valueHalfH > timeY - halfH && vy - valueHalfH < timeY + halfH)
-                || (iy + 9 > timeY - halfH && iy - 9 < timeY + halfH);
-            if (overlaps) {
-                var avail = (fieldX[i] - centerX).abs() - refHalfW
-                    - Layout.FIELD_SHIFT_MAX - 4;
-                if (avail < maxHalf) { maxHalf = avail; }
-            }
+    // Estremi fissi dei quattro archi (inizio e fine), così a ogni frame si
+    // calcola solo la punta del riempimento.
+    hidden function buildArcCaps() {
+        var starts = [Layout.ARC_BATTERY_DEG, Layout.ARC_STEPS_DEG,
+                      Layout.ARC_FLOORS_DEG, Layout.ARC_INTENSITY_DEG];
+        capCache = {};
+        for (var i = 0; i < starts.size(); i++) {
+            capCache.put(starts[i], arcPoint(starts[i]));
+            capCache.put(starts[i] + Layout.ARC_SPAN, arcPoint(starts[i] + Layout.ARC_SPAN));
         }
-
-        var timeW = dc.getTextWidthInPixels("00:00", hot);
-        timeFont = (timeW / 2 <= maxHalf) ? hot : Gfx.FONT_NUMBER_MEDIUM;
     }
 
     // Le stringhe visibili all'utente stanno in resources/strings/strings.xml:
@@ -334,7 +200,8 @@ class FenixWatchfaceView extends Ui.WatchFace {
 
         // Dati semi-statici, ricalcolati solo al cambio giorno.
         sun.ensure(dayKey, frameNow, frameWeather, is24, clock);
-        moon.update(dayKey, frameNow, sun.isSouthern());
+        moonLeft.update(dayKey, frameNow, sun.isSouthern());
+        moonCenter.update(dayKey, frameNow, sun.isSouthern());
         ensureDateString(dayKey, dateInfo);
 
         // Antialiasing di archi, poligoni e linee oblique (CIQ >= 3.2). Il
@@ -344,30 +211,30 @@ class FenixWatchfaceView extends Ui.WatchFace {
             dc.setAntiAlias(true);
         }
 
-        // Layer 0: sfondo (anello fasi del giorno + tacche orarie)
+        // Layer 0: sfondo + anello 24h + ora corrente
         dc.setColor(Gfx.COLOR_BLACK, Gfx.COLOR_BLACK);
         dc.clear();
         drawPhaseRing(dc, cx, cy);
-
-        // Layer 1: indicatore dell'ora corrente (dinamico, cambia ogni minuto)
         drawNowIndicator(dc, cx, cy, ringRadius, clock);
 
-        // Layer 2: colonna centrale, dall'alto: telefono, secondi, orario,
-        // separatore, data, luna.
-        drawPhoneIcon(dc, cx, cy);
+        // Layer 1: quadranti (arco di progresso + icona + valore)
+        drawBatteryQuadrant(dc, cx, cy);
+        drawStepsQuadrant(dc, cx, cy);
+        drawFloorsQuadrant(dc, cx, cy);
+        drawIntensityQuadrant(dc, cx, cy);
+
+        // Layer 2: varchi cardinali
+        drawFieldWeather(dc, cx, cy);
+        drawFieldHR(dc, cx + Layout.SIDE_X, cy);
+        drawFieldAltitude(dc, cx - Layout.SIDE_X, cy);
+        drawFieldSunTimes(dc, cy);
+
+        // Layer 3: colonna centrale
         drawCenterSeconds(dc, cx, cy, clock);
         drawCenterTime(dc, cx, cy, clock, is24);
-        dc.setColor(Palette.ACCENT, Gfx.COLOR_TRANSPARENT);
-        dc.setPenWidth(1);
-        dc.drawLine(cx - Layout.SEPARATOR_HALF_W, cy + Layout.SEPARATOR_DY,
-                    cx + Layout.SEPARATOR_HALF_W, cy + Layout.SEPARATOR_DY);
+        drawSecondsBar(dc, cx, cy + Layout.BAR_DY, clock);
         drawCenterDate(dc, cx, cy);
-        moon.draw(dc);
-
-        // Layer 3: campi dati radiali
-        for (var i = 0; i < fieldRenderers.size(); i++) {
-            fieldRenderers[i].invoke(dc, i);
-        }
+        drawStatusRow(dc, cx, cy);
     }
 
     // Condizioni meteo lette una sola volta per frame.
@@ -376,38 +243,22 @@ class FenixWatchfaceView extends Ui.WatchFace {
         return Weather.getCurrentConditions();
     }
 
-    // ----- Anello 24h delle fasi del giorno (cerchio esterno unico) -----
+    // ----- Anello 24h delle fasi del giorno (cerchio esterno) -----
 
     hidden function drawPhaseRing(dc, cx, cy) {
-        var r = ringRadius;
         dc.setPenWidth(Layout.RING_PEN);
-
         var arcs = sun.getPhaseArcs();
         if (arcs == null) {
             // Nessun dato di posizione: anello neutro monocromatico.
             dc.setColor(Palette.RING_NIGHT, Gfx.COLOR_TRANSPARENT);
-            dc.drawCircle(cx, cy, r);
+            dc.drawCircle(cx, cy, ringRadius);
         } else {
             for (var i = 0; i < arcs.size(); i++) {
                 var arc = arcs[i];
                 dc.setColor(arc[2], Gfx.COLOR_TRANSPARENT);
-                dc.drawArc(cx, cy, r, Gfx.ARC_CLOCKWISE, arc[0], arc[1]);
+                dc.drawArc(cx, cy, ringRadius, Gfx.ARC_CLOCKWISE, arc[0], arc[1]);
             }
         }
-
-        // Tacche orarie bianche sopra i colori (l'indicatore dell'ora corrente
-        // è dinamico e viene disegnato dopo, in onUpdate)
-        drawHourTicks(dc);
-    }
-
-    // Disegna le tacche precalcolate: due soli cambi di stato del dc invece di
-    // uno per tacca.
-    hidden function drawHourTicks(dc) {
-        dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
-        dc.setPenWidth(1);
-        Icons.drawLines(dc, ticksThin);
-        dc.setPenWidth(2);
-        Icons.drawLines(dc, ticksCardinal);
         dc.setPenWidth(1);
     }
 
@@ -429,161 +280,92 @@ class FenixWatchfaceView extends Ui.WatchFace {
         dc.setPenWidth(1);
     }
 
-    // ----- Centro: telefono, secondi, orario, data -----
+    // ----- Archi di progresso -----
 
-    // Icona "smartphone" sopra i secondi, SOLO quando il telefono è connesso.
-    // Quando non è connesso non viene mostrato alcun indicatore.
-    hidden function drawPhoneIcon(dc, cx, cy) {
-        var connected = (frameSettings has :phoneConnected)
-            ? (frameSettings.phoneConnected == true) : false;
-        if (!connected) { return; }
-        Icons.drawPhone(dc, cx, cy + Layout.PHONE_DY, Layout.PHONE_W, Layout.PHONE_H);
+    // Punto dell'arco di progresso all'angolo deg (gradi orari, 0 = ore 12).
+    hidden function arcPoint(deg) {
+        var rad = deg * Math.PI / 180.0;
+        return [
+            (centerX + arcRadius * Math.sin(rad) + 0.5).toNumber(),
+            (centerY - arcRadius * Math.cos(rad) + 0.5).toNumber()
+        ];
     }
 
-    // Secondi sopra l'orario, con un font molto più piccolo dell'orario così
-    // che l'ora resti l'elemento dominante.
-    // Mostrati esclusivamente quando l'orologio è sveglio (isAwake): in
-    // low-power mode onUpdate viene chiamato al più una volta al minuto, quindi
-    // i secondi sarebbero un valore fermo e fuorviante → li nascondiamo.
-    hidden function drawCenterSeconds(dc, cx, cy, clock) {
-        if (!isAwake) { return; }
-        dc.setColor(Gfx.COLOR_LT_GRAY, Gfx.COLOR_TRANSPARENT);
-        dc.drawText(cx, cy + Layout.SECONDS_DY, Gfx.FONT_TINY, clock.sec.format("%02d"),
-            Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
+    // Converte gradi orari (0 = ore 12, senso orario) nei gradi di drawArc
+    // (0 = ore 3, senso antiorario), normalizzati in [0, 360).
+    hidden function toArcDeg(deg) {
+        var d = 90 - deg;
+        while (d < 0)    { d += 360; }
+        while (d >= 360) { d -= 360; }
+        return d;
     }
 
-    hidden function drawCenterTime(dc, cx, cy, clock, is24) {
-        var timeStr = Lang.format("$1$:$2$", [
-            TimeFormat.displayHour(clock.hour, is24).format("%02d"),
-            clock.min.format("%02d")
-        ]);
-
-        dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
-        dc.drawText(cx, cy + Layout.TIME_DY, timeFont, timeStr,
-            Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
+    hidden function drawCap(dc, pt) {
+        dc.fillCircle(pt[0], pt[1], Layout.ARC_PEN / 2);
     }
 
-    // La stringa della data cambia una volta al giorno: viene rigenerata solo
-    // al cambio giorno invece che a ogni frame.
-    hidden function ensureDateString(dayKey, info) {
-        if (dayKey == lastDateDay) { return; }
-        var dayName = dayNames[info.day_of_week - 1];
-        cachedDateStr = Lang.format("$1$ $2$/$3$/$4$", [
-            dayName,
-            info.day.format("%02d"),
-            info.month.format("%02d"),
-            (info.year % 100).format("%02d")
-        ]);
-        lastDateDay = dayKey;
-    }
+    // Arco di progresso con estremi arrotondati: binario grigio per tutta
+    // l'ampiezza e riempimento colorato in senso orario da startDeg.
+    // frac viene limitato a [0, 1].
+    hidden function drawGauge(dc, startDeg, frac, color) {
+        if (frac < 0.0) { frac = 0.0; }
+        if (frac > 1.0) { frac = 1.0; }
+        var endDeg = startDeg + Layout.ARC_SPAN;
 
-    hidden function drawCenterDate(dc, cx, cy) {
-        dc.setColor(Palette.ACCENT_LIGHT, Gfx.COLOR_TRANSPARENT);
-        dc.drawText(cx, cy + Layout.DATE_DY, Gfx.FONT_XTINY, cachedDateStr,
-            Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
-    }
+        dc.setPenWidth(Layout.ARC_PEN);
+        dc.setColor(Palette.ARC_TRACK, Gfx.COLOR_TRANSPARENT);
+        dc.drawArc(centerX, centerY, arcRadius, Gfx.ARC_CLOCKWISE,
+            toArcDeg(startDeg), toArcDeg(endDeg));
+        drawCap(dc, capCache[endDeg]);
 
-    // ----- Helper dei campi -----
-
-    hidden function iconY(slot) {
-        return fieldY[slot] + Layout.ICON_DY;
-    }
-
-    // Valore del campo, sotto l'icona: stessa posizione per tutti gli slot.
-    hidden function drawFieldValue(dc, slot, text, color) {
-        dc.setColor(color, Gfx.COLOR_TRANSPARENT);
-        dc.drawText(fieldX[slot], fieldY[slot] + Layout.VALUE_DY, Gfx.FONT_XTINY, text,
-            Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
-    }
-
-    // Valore che può non entrare nello slot: se è più largo dello spazio verso
-    // il bordo si sposta verso il centro (al più FIELD_SHIFT_MAX px) così da
-    // non toccare le tacche; se non basta si usa la forma abbreviata (es. senza
-    // unità di misura). Solo i campi con valori lunghi pagano la misura del
-    // testo, gli altri usano drawFieldValue.
-    hidden function drawFitValue(dc, slot, full, short, color) {
-        var maxW = fieldMaxW[slot];
-        var text = full;
-        var w = dc.getTextWidthInPixels(full, Gfx.FONT_XTINY);
-        if (w > maxW + 2 * Layout.FIELD_SHIFT_MAX) {
-            text = short;
-            w = dc.getTextWidthInPixels(short, Gfx.FONT_XTINY);
+        // Sotto 1° di riempimento drawArc disegnerebbe un cerchio intero.
+        var fillDeg = startDeg + Layout.ARC_SPAN * frac;
+        if (fillDeg - startDeg < 1.0) {
+            drawCap(dc, capCache[startDeg]);
+        } else {
+            dc.setColor(color, Gfx.COLOR_TRANSPARENT);
+            dc.drawArc(centerX, centerY, arcRadius, Gfx.ARC_CLOCKWISE,
+                toArcDeg(startDeg), toArcDeg(fillDeg.toNumber()));
+            drawCap(dc, capCache[startDeg]);
+            drawCap(dc, (frac >= 1.0) ? capCache[endDeg] : arcPoint(fillDeg));
         }
-
-        var x = fieldX[slot];
-        if (w > maxW) {
-            var shift = (w - maxW) / 2;
-            if (shift > Layout.FIELD_SHIFT_MAX) { shift = Layout.FIELD_SHIFT_MAX; }
-            x += (x > centerX) ? -shift : shift;
-        }
-        dc.setColor(color, Gfx.COLOR_TRANSPARENT);
-        dc.drawText(x, fieldY[slot] + Layout.VALUE_DY, Gfx.FONT_XTINY, text,
-            Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
+        dc.setPenWidth(1);
     }
 
-    // ----- Campi dati -----
-    // Ogni funzione disegna icona e valore di un campo nello slot ricevuto.
-    // Sono pubbliche perché vengono invocate tramite fieldRenderers.
-
-    function drawFieldWeather(dc, slot) {
-        var weather = frameWeather;
-        if (weather == null) { return; }
-
-        WeatherIcons.draw(dc, fieldX[slot], iconY(slot), 16, weather.condition);
-        if (weather.temperature != null) {
-            drawFieldValue(dc, slot, toDisplayTemp(weather.temperature) + strDegree,
-                Gfx.COLOR_WHITE);
-        }
+    hidden function ratio(value, goal) {
+        if (goal <= 0) { return 0.0; }
+        return value.toFloat() / goal.toFloat();
     }
 
-    // Minima e massima previste per la giornata corrente (Toybox.Weather),
-    // su un'unica riga "min°/max°".
-    function drawFieldTempRange(dc, slot) {
-        var weather = frameWeather;
-        var hiStr = strNoValue;
-        var loStr = strNoValue;
-        if (weather != null) {
-            if (weather.highTemperature != null) {
-                hiStr = toDisplayTemp(weather.highTemperature);
-            }
-            if (weather.lowTemperature != null) {
-                loStr = toDisplayTemp(weather.lowTemperature);
-            }
+    // ----- Quadranti -----
+
+    // Alto-sinistra: batteria, percentuale e giorni di autonomia stimati
+    // (es. "78% 9g"). Arco e icona seguono il colore della carica.
+    hidden function drawBatteryQuadrant(dc, cx, cy) {
+        var stats = frameStats;
+        var batt = (stats != null && stats.battery != null) ? stats.battery : 0.0;
+        var battInt = batt.toNumber();
+        var color = batteryColor(battInt);
+        drawGauge(dc, Layout.ARC_BATTERY_DEG, batt / 100.0,
+            (battInt > 40) ? Palette.ARC_BATTERY : color);
+
+        var s = battInt.toString() + strPercent;
+        if (stats != null && (stats has :batteryInDays) && stats.batteryInDays != null) {
+            s = s + " " + stats.batteryInDays.format("%.0f") + strDays;
         }
-        Icons.drawThermometer(dc, iconThermometer);
-        drawFitValue(dc, slot,
-            loStr + strDegree + "/" + hiStr + strDegree,
-            loStr + "/" + hiStr, Gfx.COLOR_WHITE);
+        var x = cx - Layout.TOP_X;
+        Icons.drawBattery(dc, x, cy - Layout.TOP_Y + Layout.ICON_DY, battInt, color);
+        drawValue(dc, x, cy - Layout.TOP_Y + Layout.VALUE_DY, s, Gfx.COLOR_WHITE);
     }
 
-    // Converte una temperatura in °C nell'unità impostata sull'orologio.
-    hidden function toDisplayTemp(celsius) {
-        var t = celsius;
-        if (frameSettings.temperatureUnits == Sys.UNIT_STATUTE) {
-            t = (t * 9.0 / 5.0) + 32.0;
-        }
-        return t.toNumber().toString();
+    hidden function batteryColor(pct) {
+        if (pct <= 20) { return Gfx.COLOR_RED; }
+        if (pct <= 40) { return Gfx.COLOR_YELLOW; }
+        return Gfx.COLOR_GREEN;
     }
 
-    function drawFieldAltitude(dc, slot) {
-        var info = frameActivity;
-        Icons.drawMountain(dc, iconMountain);
-        if (info == null || !(info has :altitude) || info.altitude == null) {
-            drawFieldValue(dc, slot, strNoValue, Gfx.COLOR_WHITE);
-            return;
-        }
-        var alt = info.altitude;
-        var unit = strMeters;
-        if (frameSettings.elevationUnits == Sys.UNIT_STATUTE) {
-            alt = alt * 3.28084;
-            unit = strFeet;
-        }
-        var num = alt.toNumber().toString();
-        // Senza unità se il valore non entra (es. quote alte in piedi).
-        drawFitValue(dc, slot, num + unit, num, Gfx.COLOR_WHITE);
-    }
-
-    function drawFieldSteps(dc, slot) {
+    // Alto-destra: passi rispetto all'obiettivo giornaliero.
+    hidden function drawStepsQuadrant(dc, cx, cy) {
         var info = frameActMon;
         var steps = 0;
         var goal = 0;
@@ -591,51 +373,38 @@ class FenixWatchfaceView extends Ui.WatchFace {
             if (info.steps != null) { steps = info.steps; }
             if (info.stepGoal != null) { goal = info.stepGoal; }
         }
+        drawGauge(dc, Layout.ARC_STEPS_DEG, ratio(steps, goal), Palette.ARC_STEPS);
 
-        Icons.drawShoe(dc, iconShoe);
-        drawFieldValue(dc, slot, steps.toString(), goalColor(steps, goal));
+        var x = cx + Layout.TOP_X;
+        Icons.drawFootprints(dc, x, cy - Layout.TOP_Y + Layout.ICON_DY, Palette.ARC_STEPS);
+        drawValue(dc, x, cy - Layout.TOP_Y + Layout.VALUE_DY,
+            groupThousands(steps), goalColor(steps, goal));
     }
 
-    function drawFieldSunset(dc, slot) {
-        var timeStr = sun.getSunsetStr();
-        Icons.drawSunHorizon(dc, iconSunset, Gfx.COLOR_ORANGE);
-        drawFieldValue(dc, slot, (timeStr != null) ? timeStr : strNoTime, Gfx.COLOR_WHITE);
-    }
-
-    function drawFieldSunrise(dc, slot) {
-        var timeStr = sun.getNextSunriseStr(frameNow);
-        Icons.drawSunHorizon(dc, iconSunrise, Gfx.COLOR_YELLOW);
-        drawFieldValue(dc, slot, (timeStr != null) ? timeStr : strNoTime, Gfx.COLOR_WHITE);
-    }
-
-    function drawFieldFloors(dc, slot) {
+    // Basso-destra: piani saliti rispetto all'obiettivo.
+    hidden function drawFloorsQuadrant(dc, cx, cy) {
         var info = frameActMon;
         var floors = 0;
-        var floorGoal = 0;
+        var goal = 0;
         if (info != null) {
-            if (info has :floorsClimbed && info.floorsClimbed != null) {
+            if ((info has :floorsClimbed) && info.floorsClimbed != null) {
                 floors = info.floorsClimbed;
             }
-            if (info has :floorsClimbedGoal && info.floorsClimbedGoal != null) {
-                floorGoal = info.floorsClimbedGoal;
+            if ((info has :floorsClimbedGoal) && info.floorsClimbedGoal != null) {
+                goal = info.floorsClimbedGoal;
             }
         }
-        Icons.drawStairs(dc, fieldX[slot], iconY(slot), 11, Palette.ACCENT);
-        var s = (floorGoal > 0)
-            ? Lang.format("$1$/$2$", [floors, floorGoal])
-            : floors.toString();
-        drawFieldValue(dc, slot, s, goalColor(floors, floorGoal));
+        drawGauge(dc, Layout.ARC_FLOORS_DEG, ratio(floors, goal), Palette.ARC_FLOORS);
+
+        var x = cx + Layout.BOT_X;
+        Icons.drawStairs(dc, x, cy + Layout.BOT_Y + Layout.ICON_DY, 12, Palette.ARC_FLOORS);
+        var s = (goal > 0) ? Lang.format("$1$/$2$", [floors, goal]) : floors.toString();
+        drawValue(dc, x, cy + Layout.BOT_Y + Layout.VALUE_DY, s, goalColor(floors, goal));
     }
 
-    // Obiettivo raggiunto → valore in verde (feedback immediato a colpo d'occhio).
-    hidden function goalColor(value, goal) {
-        return (goal > 0 && value >= goal) ? Palette.GOAL : Gfx.COLOR_WHITE;
-    }
-
-    // Minuti di attività intensa della settimana, come in Garmin Connect: i
-    // minuti vigorosi contano doppio (ActiveMinutes.total = moderati +
-    // 2 x vigorosi). "fatti/obiettivo", o solo i fatti se non c'è spazio.
-    function drawFieldIntensity(dc, slot) {
+    // Basso-sinistra: minuti di attività intensa della settimana, come in
+    // Garmin Connect (ActiveMinutes.total = moderati + 2 x vigorosi).
+    hidden function drawIntensityQuadrant(dc, cx, cy) {
         var info = frameActMon;
         var minutes = 0;
         var goal = 0;
@@ -648,41 +417,197 @@ class FenixWatchfaceView extends Ui.WatchFace {
                 goal = info.activeMinutesWeekGoal;
             }
         }
+        drawGauge(dc, Layout.ARC_INTENSITY_DEG, ratio(minutes, goal), Palette.ARC_INTENSITY);
+
         Icons.drawBolt(dc, iconBolt);
-        var s = minutes.toString();
-        var full = (goal > 0) ? Lang.format("$1$/$2$", [minutes, goal]) : s;
-        drawFitValue(dc, slot, full, s, goalColor(minutes, goal));
+        var s = (goal > 0) ? Lang.format("$1$/$2$", [minutes, goal]) : minutes.toString();
+        drawValue(dc, cx - Layout.BOT_X, cy + Layout.BOT_Y + Layout.VALUE_DY, s,
+            goalColor(minutes, goal));
     }
 
-    // Batteria: percentuale e, se c'è spazio, giorni di autonomia stimati
-    // (es. "87% 12g"). Il valore segue il colore della carica: rosso/giallo/
-    // verde rendono lo stato leggibile anche senza guardare il riempimento.
-    function drawFieldBattery(dc, slot) {
-        var stats = frameStats;
-        var batt = (stats != null && stats.battery != null) ? stats.battery : 0.0;
-        var battInt = batt.toNumber();
-        var color = batteryColor(battInt);
+    // Obiettivo raggiunto → valore in verde (feedback immediato a colpo d'occhio).
+    hidden function goalColor(value, goal) {
+        return (goal > 0 && value >= goal) ? Palette.GOAL : Gfx.COLOR_WHITE;
+    }
 
-        var pctStr = battInt.toString() + strPercent;
-        var full = pctStr;
-        if (stats != null && (stats has :batteryInDays) && stats.batteryInDays != null) {
-            full = pctStr + " " + stats.batteryInDays.format("%.0f") + strDays;
+    // ----- Varchi cardinali -----
+
+    // Alto: icona meteo e una sola riga "attuale · min/max". Se la riga è
+    // troppo larga per il varco si usa la forma corta "attuale min/max".
+    hidden function drawFieldWeather(dc, cx, cy) {
+        var weather = frameWeather;
+        var y = cy + Layout.WEATHER_DY;
+        var textY = y + Layout.WEATHER_TEXT_DY;
+        if (weather == null) {
+            drawValue(dc, cx, textY, strNoValue + strDegree, Gfx.COLOR_WHITE);
+            return;
         }
 
-        Icons.drawBattery(dc, fieldX[slot], iconY(slot), battInt, color);
-        drawFitValue(dc, slot, full, pctStr, color);
+        var cur = (weather.temperature != null)
+            ? toDisplayTemp(weather.temperature) : strNoValue;
+        var full = cur + strDegree;
+        var short = full;
+        if (weather.lowTemperature != null && weather.highTemperature != null) {
+            var lo = toDisplayTemp(weather.lowTemperature);
+            var hi = toDisplayTemp(weather.highTemperature);
+            full  = full + " · " + lo + strDegree + "/" + hi + strDegree;
+            short = short + " " + lo + "/" + hi;
+        }
+        var text = (dc.getTextWidthInPixels(full, Gfx.FONT_XTINY) > Layout.WEATHER_MAX_W)
+            ? short : full;
+
+        WeatherIcons.draw(dc, cx, y, 18, weather.condition);
+        drawValue(dc, cx, textY, text, Gfx.COLOR_WHITE);
     }
 
-    hidden function batteryColor(pct) {
-        if (pct <= 20) { return Gfx.COLOR_RED; }
-        if (pct <= 40) { return Gfx.COLOR_YELLOW; }
-        return Gfx.COLOR_GREEN;
+    // Converte una temperatura in °C nell'unità impostata sull'orologio.
+    hidden function toDisplayTemp(celsius) {
+        var t = celsius;
+        if (frameSettings.temperatureUnits == Sys.UNIT_STATUTE) {
+            t = (t * 9.0 / 5.0) + 32.0;
+        }
+        return t.toNumber().toString();
     }
 
-    function drawFieldHR(dc, slot) {
+    // Destra: frequenza cardiaca.
+    hidden function drawFieldHR(dc, x, cy) {
         var hr = readHeartRate(frameActivity);
         Icons.drawHeart(dc, iconHeart);
-        drawFieldValue(dc, slot, (hr != null) ? hr.toString() : strNoValue, Gfx.COLOR_WHITE);
+        drawValue(dc, x, cy + Layout.VALUE_DY,
+            (hr != null) ? hr.toString() : strNoValue, Gfx.COLOR_WHITE);
+    }
+
+    // Sinistra: quota barometrica in m o ft.
+    hidden function drawFieldAltitude(dc, x, cy) {
+        var info = frameActivity;
+        Icons.drawMountain(dc, iconMountain);
+        var s = strNoValue;
+        if (info != null && (info has :altitude) && info.altitude != null) {
+            var alt = info.altitude;
+            var unit = strMeters;
+            if (frameSettings.elevationUnits == Sys.UNIT_STATUTE) {
+                alt = alt * 3.28084;
+                unit = strFeet;
+            }
+            s = alt.toNumber().toString() + unit;
+        }
+        drawValue(dc, x, cy + Layout.VALUE_DY, s, Gfx.COLOR_WHITE);
+    }
+
+    // Basso: prossima alba e tramonto, su due righe icona + orario.
+    hidden function drawFieldSunTimes(dc, cy) {
+        var rise = sun.getNextSunriseStr(frameNow);
+        var set  = sun.getSunsetStr();
+        var y = cy + Layout.SUN_DY;
+
+        Icons.drawSunHorizon(dc, iconSunrise, Gfx.COLOR_YELLOW);
+        Icons.drawSunHorizon(dc, iconSunset, Palette.SECONDS);
+        dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
+        dc.drawText(sunTextX, y, Gfx.FONT_XTINY, (rise != null) ? rise : strNoTime,
+            Gfx.TEXT_JUSTIFY_LEFT | Gfx.TEXT_JUSTIFY_VCENTER);
+        dc.drawText(sunTextX, y + Layout.SUN_ROW_H, Gfx.FONT_XTINY,
+            (set != null) ? set : strNoTime,
+            Gfx.TEXT_JUSTIFY_LEFT | Gfx.TEXT_JUSTIFY_VCENTER);
+    }
+
+    // ----- Colonna centrale -----
+
+    // Secondi sopra l'orario, in arancio. Mostrati esclusivamente quando
+    // l'orologio è sveglio (isAwake): in low-power mode onUpdate viene chiamato
+    // al più una volta al minuto, quindi i secondi sarebbero un valore fermo e
+    // fuorviante → li nascondiamo.
+    hidden function drawCenterSeconds(dc, cx, cy, clock) {
+        if (!isAwake) { return; }
+        dc.setColor(Palette.SECONDS, Gfx.COLOR_TRANSPARENT);
+        dc.drawText(cx, cy + Layout.SECONDS_DY, Gfx.FONT_TINY, clock.sec.format("%02d"),
+            Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
+    }
+
+    hidden function drawCenterTime(dc, cx, cy, clock, is24) {
+        var timeStr = Lang.format("$1$:$2$", [
+            TimeFormat.displayHour(clock.hour, is24).format("%02d"),
+            clock.min.format("%02d")
+        ]);
+        dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
+        dc.drawText(cx, cy + Layout.TIME_DY, Gfx.FONT_NUMBER_MEDIUM, timeStr,
+            Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
+    }
+
+    // Separatore tra ora e data. Da sveglio è una barra di avanzamento dei
+    // secondi (arancio con pallino in punta); in low-power resta una linea blu
+    // fissa, così nulla sullo schermo finge di essere aggiornato al secondo.
+    hidden function drawSecondsBar(dc, cx, y, clock) {
+        var half = Layout.BAR_HALF_W;
+        if (!isAwake) {
+            dc.setColor(Palette.SEPARATOR, Gfx.COLOR_TRANSPARENT);
+            dc.setPenWidth(1);
+            dc.drawLine(cx - half, y, cx + half, y);
+            return;
+        }
+        var left = cx - half;
+        var fillX = left + (2 * half * clock.sec) / 59;
+
+        dc.setColor(Palette.ARC_TRACK, Gfx.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle(left, y - 1, 2 * half, 3, 1);
+        if (fillX > left) {
+            dc.setColor(Palette.SECONDS, Gfx.COLOR_TRANSPARENT);
+            dc.fillRoundedRectangle(left, y - 1, fillX - left, 3, 1);
+        }
+        dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
+        dc.fillCircle(fillX, y, 3);
+    }
+
+    // La stringa della data cambia una volta al giorno: viene rigenerata solo
+    // al cambio giorno invece che a ogni frame.
+    hidden function ensureDateString(dayKey, info) {
+        if (dayKey == lastDateDay) { return; }
+        cachedDateStr = Lang.format("$1$ $2$/$3$", [
+            dayNames[info.day_of_week - 1],
+            info.day.format("%02d"),
+            info.month.format("%02d")
+        ]);
+        lastDateDay = dayKey;
+    }
+
+    hidden function drawCenterDate(dc, cx, cy) {
+        dc.setColor(Palette.ACCENT_LIGHT, Gfx.COLOR_TRANSPARENT);
+        dc.drawText(cx, cy + Layout.DATE_DY, Gfx.FONT_TINY, cachedDateStr,
+            Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
+    }
+
+    // Riga di stato sotto la data: luna e, se connesso, il telefono accanto.
+    // Senza telefono la luna resta centrata.
+    hidden function drawStatusRow(dc, cx, cy) {
+        var connected = (frameSettings has :phoneConnected)
+            ? (frameSettings.phoneConnected == true) : false;
+        if (!connected) {
+            moonCenter.draw(dc);
+            return;
+        }
+        moonLeft.draw(dc);
+        Icons.drawPhone(dc, cx + Layout.STATUS_DX, cy + Layout.STATUS_DY,
+            Layout.PHONE_W, Layout.PHONE_H, Palette.ACCENT_LIGHT);
+    }
+
+    // ----- Helper -----
+
+    hidden function drawValue(dc, x, y, text, color) {
+        dc.setColor(color, Gfx.COLOR_TRANSPARENT);
+        dc.drawText(x, y, Gfx.FONT_XTINY, text,
+            Gfx.TEXT_JUSTIFY_CENTER | Gfx.TEXT_JUSTIFY_VCENTER);
+    }
+
+    // 8432 → "8.432" (separatore delle migliaia all'italiana).
+    hidden function groupThousands(n) {
+        var s = n.toString();
+        var len = s.length();
+        if (len <= 3) { return s; }
+        var out = "";
+        for (var i = 0; i < len; i++) {
+            if (i > 0 && (len - i) % 3 == 0) { out = out + "."; }
+            out = out + s.substring(i, i + 1);
+        }
+        return out;
     }
 
     // Frequenza cardiaca: valore corrente, con fallback all'ultimo campione

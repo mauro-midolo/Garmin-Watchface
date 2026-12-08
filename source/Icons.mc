@@ -191,16 +191,28 @@ module Icons {
         dc.fillPolygon(g[3]);
     }
 
+    // ----- Impronte (passi) -----
+
+    // Due impronte sfalsate, centrate in (cx, cy).
+    function drawFootprints(dc, cx, cy, color) {
+        dc.setColor(color, Gfx.COLOR_TRANSPARENT);
+        dc.fillEllipse(cx - 3, cy - 2, 2, 4);
+        dc.fillCircle(cx - 3, cy + 4, 1);
+        dc.fillEllipse(cx + 3, cy, 2, 4);
+        dc.fillCircle(cx + 3, cy + 6, 1);
+    }
+
     // ----- Scale (piani) -----
 
-    // 3 gradini ascendenti.
+    // 3 gradini ascendenti, centrati verticalmente in cy.
     function drawStairs(dc, cx, cy, size, color) {
         dc.setColor(color, Gfx.COLOR_TRANSPARENT);
         var step = size / 3;
         var left = cx - size / 2;
-        dc.fillRectangle(left,            cy + step, size,            step - 1);
-        dc.fillRectangle(left + step,     cy,        size - step,     step - 1);
-        dc.fillRectangle(left + 2 * step, cy - step, size - 2 * step, step - 1);
+        var top = cy - (3 * step) / 2;
+        dc.fillRectangle(left,            top + 2 * step, size,            step - 1);
+        dc.fillRectangle(left + step,     top + step,     size - step,     step - 1);
+        dc.fillRectangle(left + 2 * step, top,            size - 2 * step, step - 1);
     }
 
     // ----- Batteria -----
@@ -248,22 +260,14 @@ module Icons {
 
     // ----- Telefono connesso -----
 
-    function drawPhone(dc, cx, cy, w, h) {
+    // Smartphone stilizzato: corpo pieno nel colore dato e schermo nero.
+    function drawPhone(dc, cx, cy, w, h, color) {
         var x = cx - w / 2;
         var y = cy - h / 2;
-
-        // Corpo del telefono (rettangolo arrotondato bianco)
-        dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
-        dc.fillRoundedRectangle(x, y, w, h, 3);
-
-        // Schermo (interno nero)
+        dc.setColor(color, Gfx.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle(x, y, w, h, 2);
         dc.setColor(Gfx.COLOR_BLACK, Gfx.COLOR_TRANSPARENT);
-        dc.fillRoundedRectangle(x + 2, y + 4, w - 4, h - 8, 1);
-
-        // Altoparlante (linea in alto) e tasto home (punto in basso)
-        dc.setColor(Gfx.COLOR_WHITE, Gfx.COLOR_TRANSPARENT);
-        dc.fillRectangle(cx - 2, y + 2, 4, 1);
-        dc.fillCircle(cx, y + h - 2, 1);
+        dc.fillRectangle(x + 2, y + 2, w - 4, h - 5);
     }
 
     // ----- Helper -----
